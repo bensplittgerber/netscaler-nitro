@@ -13,6 +13,10 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
   `GET <resource>`, journal by `policyname`, undo with `DELETE <resource>?args=policyname:<p>` (no name in the path).
   Regression test in `tests/Test-NsObjects.ps1` (an existing customer syslog binding is kept).
 
+### Documentation
+- docs/end-to-end.md: KVM VPX via netscaler-vpx-deploy `kvm/vpx-create.sh` + `-InitNsroot -FirstLogin`, then
+  `-SkipVpx -From Base` with the printed pin.
+
 ## [1.4.0] - 2026-11-14
 
 ### Added

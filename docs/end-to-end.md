@@ -15,6 +15,9 @@ Each phase uses the existing tools; nothing new happens on the NetScaler that th
 
 - Everything in [getting-started.md](getting-started.md), plus for the Vpx phase the requirements of
   **netscaler-vpx-deploy** (Windows, VMware PowerCLI, the VPX OVF on a datastore; see its `docs/vmware.md`).
+  The Vpx phase covers ESXi only. **KVM**: create the VPX with netscaler-vpx-deploy's `kvm/vpx-create.sh` on the
+  host, run `Deploy-NsVpx.ps1 -InitNsroot -FirstLogin -Nsip ...` (prints the management key pin), then start here
+  with `-SkipVpx -From Base -PinnedPublicKey 'sha256//...'` (see its `docs/kvm.md`).
 - netscaler-vpx-deploy cloned next to this repo (the site file points to its script):
   ```
   src/
