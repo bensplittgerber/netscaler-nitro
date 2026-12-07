@@ -2,7 +2,7 @@
 
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based on [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.5.0] - 2026-12-07
 
 ### Added
 - `examples/09-netscaler-monitoring.json` + `docs/monitoring.md` (optional): remote TCP syslog at INFORMATIONAL and one
