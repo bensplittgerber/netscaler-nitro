@@ -62,6 +62,16 @@ is written to disk. A secret that is already set in the environment is used as i
 unattended run pass the nsroot login with `-Credential` (a wrong password then stops the run instead of asking
 again).
 
+Fully without prompts (netscaler-vpx-deploy 1.4+): `-Credential` also becomes the new nsroot password of the deploy,
+and `-VpxSecret` carries the rest as objects, e.g. read from a vault:
+
+```powershell
+./scripts/Deploy-NsSite.ps1 -SiteFile ./configs/site-a.json -Credential $nsroot `
+    -VpxSecret @{ EsxCredential = $esx }   # [pscredential]; the image default nsroot is the factory "nsroot"
+```
+
+Plain strings are refused, and so are credential keys in the site file's `vpx.parameters`.
+
 End of a real run on a lab ESXi host (new throwaway VPX, 14.1-73.58, private lab addresses): the last object
 files with their journals, the Gateway logon page on the new VIP and the Gateway vserver UP.
 

@@ -24,6 +24,9 @@
     "secrets" of the site file; they are removed from the environment at the end. Deploy-NsVpx.ps1 prompts its own
     passwords (ESXi login, the image's default nsroot password, the new one) - use the same new nsroot password.
     Nothing is written to disk.
+    Without prompts: -Credential (nsroot; with netscaler-vpx-deploy 1.4+ also the new nsroot password of the deploy)
+    plus -VpxSecret @{ EsxCredential = <pscredential> }, and the site's
+    secrets already in the environment.
 
 .EXAMPLE
     ./scripts/Deploy-NsSite.ps1 -SiteFile ./examples/site.example.json -WhatIf
@@ -39,6 +42,10 @@ param(
     [switch]$SkipVpx,
     [string]$PinnedPublicKey,
     [pscredential]$Credential,   # nsroot for the NITRO phases; default: prompted (and asked again after a typo)
+    # Vpx phase, unattended: credential parameters for Deploy-NsVpx.ps1 (netscaler-vpx-deploy 1.4+), as objects, e.g.
+    # @{ EsxCredential = [pscredential] } (NsrootDefaultPassword only for a non-factory image). With -Credential the new nsroot
+    # password (-NsrootPassword) is taken from it unless given here.
+    [hashtable]$VpxSecret,
     [switch]$NoRollback
 )
 $ErrorActionPreference = 'Stop'
@@ -78,11 +85,24 @@ if ('Vpx' -in $run) {
     $vpxArgs = @{ Nsip = ([uri]$nsUrl).Host }
     $site.vpx.parameters.PSObject.Properties | ForEach-Object { $vpxArgs[$_.Name] = $_.Value }
     if ($site.noProxy) { $vpxArgs.NoProxy = $true }
+    # credentials stay out of the site file: only as objects through -VpxSecret / -Credential
+    $vpxParams = (Get-Command $vpxScript).Parameters
+    $vpxSecretArgs = @{}
+    foreach ($k in @(if ($VpxSecret) { $VpxSecret.Keys })) {
+        if ($k -notin 'EsxCredential', 'NsrootDefaultPassword', 'NsrootPassword', 'RpcPassword') { throw "-VpxSecret: unknown key '$k' (EsxCredential, NsrootDefaultPassword, NsrootPassword, RpcPassword)." }
+        if ($VpxSecret[$k] -isnot [pscredential] -and $VpxSecret[$k] -isnot [securestring]) { throw "-VpxSecret: '$k' must be a PSCredential or SecureString, not a plain value." }
+        if (-not $vpxParams.ContainsKey($k)) { throw "-VpxSecret: $vpxScript has no -$k - update netscaler-vpx-deploy (1.4+)." }
+        $vpxSecretArgs[$k] = $VpxSecret[$k]
+    }
+    if ($Credential -and -not $vpxSecretArgs.NsrootPassword -and $vpxParams.ContainsKey('NsrootPassword')) {
+        $vpxSecretArgs.NsrootPassword = $Credential.Password   # one nsroot password for the deploy and the NITRO phases
+    }
+    foreach ($k in $vpxSecretArgs.Keys) { if ($site.vpx.parameters.$k) { throw "Site file: '$k' must not be in vpx.parameters (no secrets in the site file)." } }
 }
 Write-Host "Site $(Split-Path -Leaf $sitePath): NSIP $($site.nsip), phases: $($run -join ' -> ')" -ForegroundColor Cyan
 
 if ($dryRun) {
-    if ('Vpx' -in $run) { & $vpxScript @vpxArgs -WhatIf }
+    if ('Vpx' -in $run) { $esx = if ($vpxSecretArgs.EsxCredential) { @{ EsxCredential = $vpxSecretArgs.EsxCredential } } else { @{} }; & $vpxScript @vpxArgs @esx -WhatIf }
     if ('Base' -in $run) { Write-Host "WhatIf: Base - $(($base | Split-Path -Leaf) -join ', ')" -ForegroundColor Yellow }
     if ('Certificates' -in $run) {
         $what = switch ($certMode) { 'files' { ($certFile | Split-Path -Leaf) -join ', ' } 'acme' { "wait for certKey(s) $($site.certificates.certKeys -join ', ')" } default { 'nothing' } }
@@ -108,7 +128,7 @@ try {
     # --- Vpx ---------------------------------------------------------------------------------------------------------
     if ('Vpx' -in $run) {
         Write-Host "`n########## Vpx: $($vpxArgs.VmName) on $($vpxArgs.EsxHost) ##########" -ForegroundColor Cyan
-        & $vpxScript @vpxArgs
+        & $vpxScript @vpxArgs @vpxSecretArgs
         # same trust-on-first-use as the deploy itself, minutes later on the same path
         $PinnedPublicKey = Get-NitroPin -NsIp $nsUrl
         Write-Host "management key pin for this run: $PinnedPublicKey" -ForegroundColor Cyan

@@ -12,6 +12,10 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
 - Global bindings (`*global_*_binding`, e.g. `auditsyslogglobal_auditsyslogpolicy_binding`): lookup before add with
   `GET <resource>`, journal by `policyname`, undo with `DELETE <resource>?args=policyname:<p>` (no name in the path).
   Regression test in `tests/Test-NsObjects.ps1` (an existing customer syslog binding is kept).
+- `Deploy-NsSite.ps1 -VpxSecret`: the Vpx phase without prompts. Credentials for netscaler-vpx-deploy 1.4+
+  (`EsxCredential`, `NsrootDefaultPassword`, `NsrootPassword`, `RpcPassword`) go through as objects. Plain strings,
+  unknown keys and credential keys in the site file are refused. With `-Credential` the new nsroot password of the
+  deploy is taken from it, so it is typed or read once.
 
 ### Documentation
 - docs/end-to-end.md: KVM VPX via netscaler-vpx-deploy `kvm/vpx-create.sh` + `-InitNsroot -FirstLogin`, then
