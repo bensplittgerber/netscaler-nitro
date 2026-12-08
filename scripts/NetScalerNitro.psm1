@@ -10,33 +10,72 @@ $script:Headers  = @{}
 $script:SkipCert = $false
 $script:NoProxy  = $false
 $script:Pin      = $null    # 'sha256//<base64 SPKI hash>' when -PinnedPublicKey is used
-$script:Client   = $null    # HttpClient used for pinned connections
+$script:Client   = $null    # own HttpClient: pinned connections, and every connection on Linux (cipher policy)
 
 # Pinning: the TLS callback runs on .NET worker threads, where PowerShell script blocks cannot run.
 # A tiny C# validator is compiled once per session. Needs PowerShell 7.2+ (.NET 6: ExportSubjectPublicKeyInfo).
-if (-not ('NetScalerNitro.PinValidator' -as [type])) {
-    Add-Type -TypeDefinition @'
+#
+# Linux: .NET allows only forward-secret cipher suites by default, but a fresh VPX's management HTTPS (before the
+# default SSL profile is enabled) offers only RSA key exchange. NetScalerNitro.Tls adds the two RSA AES-GCM suites on
+# Linux, for this module's connections only (Windows SChannel accepts them by default; Windows/macOS keep the OS
+# default). On Linux every request therefore goes through Tls.NewClient, also without a pin.
+# PinValidator stays for callers outside this module ([NetScalerNitro.PinValidator]::NewClient(pin, noProxy)).
+if (-not ('NetScalerNitro.Tls' -as [type])) {
+    $pinValidator = if ('NetScalerNitro.PinValidator' -as [type]) { '' } else { @'
+    public static class PinValidator {
+        public static string Spki(X509Certificate2 cert) { return Tls.Spki(cert); }
+        public static HttpClient NewClient(string pin, bool noProxy) { return Tls.NewClient(pin, noProxy, false); }
+    }
+'@ }
+    Add-Type -TypeDefinition (@'
 using System;
 using System.Net.Http;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 namespace NetScalerNitro {
-    public static class PinValidator {
-        public static string Spki(X509Certificate2 cert) {
+    public static class Tls {
+        public static string Spki(X509Certificate cert) {
+            using (var c2 = new X509Certificate2(cert))
             using (var sha = SHA256.Create())
-                return "sha256//" + Convert.ToBase64String(sha.ComputeHash(cert.PublicKey.ExportSubjectPublicKeyInfo()));
+                return "sha256//" + Convert.ToBase64String(sha.ComputeHash(c2.PublicKey.ExportSubjectPublicKeyInfo()));
         }
-        public static HttpClient NewClient(string pin, bool noProxy) {
-            var h = new HttpClientHandler();
-            h.UseProxy = !noProxy;
-            h.UseCookies = false;
-            h.ServerCertificateCustomValidationCallback = (msg, cert, chain, errors) =>
-                cert != null && string.Equals(Spki(cert), pin, StringComparison.Ordinal);
+        // null = OS default (Windows, macOS)
+        public static CipherSuitesPolicy Policy() {
+            if (!OperatingSystem.IsLinux()) return null;
+            return new CipherSuitesPolicy(new[] {
+                TlsCipherSuite.TLS_AES_256_GCM_SHA384, TlsCipherSuite.TLS_AES_128_GCM_SHA256,
+                TlsCipherSuite.TLS_CHACHA20_POLY1305_SHA256,
+                TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+                TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+                TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+                TlsCipherSuite.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+                TlsCipherSuite.TLS_RSA_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_RSA_WITH_AES_128_GCM_SHA256 });
+        }
+        // 'sha256//<base64 SPKI hash>' of the presented certificate key, read WITHOUT trusting it
+        public static string KeyPin(string host, int port) {
+            using (var tcp = new TcpClient(host, port))
+            using (var ssl = new SslStream(tcp.GetStream(), false)) {
+                ssl.AuthenticateAsClient(new SslClientAuthenticationOptions {
+                    TargetHost = host, CipherSuitesPolicy = Policy(),
+                    RemoteCertificateValidationCallback = (s, c, ch, e) => true });
+                return Spki(ssl.RemoteCertificate);
+            }
+        }
+        // pin set: accept only that key; skipCheck: accept any certificate; neither: normal CA + name validation
+        public static HttpClient NewClient(string pin, bool noProxy, bool skipCheck) {
+            var h = new SocketsHttpHandler { UseProxy = !noProxy, UseCookies = false };
+            h.SslOptions.CipherSuitesPolicy = Policy();
+            if (!string.IsNullOrEmpty(pin))
+                h.SslOptions.RemoteCertificateValidationCallback = (s, cert, chain, errors) =>
+                    cert != null && string.Equals(Spki(cert), pin, StringComparison.Ordinal);
+            else if (skipCheck)
+                h.SslOptions.RemoteCertificateValidationCallback = (s, cert, chain, errors) => true;
             return new HttpClient(h) { Timeout = TimeSpan.FromSeconds(120) };
         }
     }
-}
-'@
+'@ + $pinValidator + "}`n")
 }
 
 function Get-NitroPin {
@@ -46,12 +85,7 @@ function Get-NitroPin {
     param([Parameter(Mandatory)][string]$NsIp)
     $u = [uri]$NsIp
     $port = if ($u.Port -gt 0) { $u.Port } else { 443 }
-    $tcp = [System.Net.Sockets.TcpClient]::new($u.Host, $port)
-    try {
-        $ssl = [System.Net.Security.SslStream]::new($tcp.GetStream(), $false, { $true })
-        $ssl.AuthenticateAsClient($u.Host)
-        [NetScalerNitro.PinValidator]::Spki([System.Security.Cryptography.X509Certificates.X509Certificate2]::new($ssl.RemoteCertificate))
-    } finally { $tcp.Dispose() }
+    [NetScalerNitro.Tls]::KeyPin($u.Host, $port)
 }
 
 function Import-NitroConfig {
@@ -105,7 +139,7 @@ function Invoke-Nitro {
     }
     $json = if ($null -ne $Body) { $Body | ConvertTo-Json -Depth 20 -Compress } else { $null }
     if ($script:Client) {
-        # pinned: the HttpClient handler checks every TLS handshake against the pin
+        # own client: pinned (the handler checks every TLS handshake against the pin) or Linux (cipher policy)
         $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), $uri)
         foreach ($h in $script:Headers.GetEnumerator()) { [void]$req.Headers.TryAddWithoutValidation($h.Key, [string]$h.Value) }
         if ($null -ne $json) {
@@ -114,7 +148,7 @@ function Invoke-Nitro {
             $req.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::new('application/json')
         }
         try   { $res = $script:Client.SendAsync($req).GetAwaiter().GetResult() }
-        catch { throw "NITRO request to $uri failed (pinned $($script:Pin)): $($_.Exception.GetBaseException().Message)" }
+        catch { throw "NITRO request to $uri failed$(if ($script:Pin) { " (pinned $($script:Pin))" }): $($_.Exception.GetBaseException().Message)" }
         $httpStatus = [int]$res.StatusCode
         $text = $res.Content.ReadAsStringAsync().GetAwaiter().GetResult()
         $resp = if ($text) { try { $text | ConvertFrom-Json } catch { $text } } else { $null }
@@ -148,9 +182,10 @@ function Connect-Nitro {
     $script:Headers  = @{}
     $script:Pin      = $null
     if ($script:Client) { $script:Client.Dispose(); $script:Client = $null }
-    if ($PinnedPublicKey) {
-        $script:Pin    = $PinnedPublicKey
-        $script:Client = [NetScalerNitro.PinValidator]::NewClient($PinnedPublicKey, $script:NoProxy)
+    if ($PinnedPublicKey) { $script:Pin = $PinnedPublicKey }
+    if ($PinnedPublicKey -or $IsLinux) {
+        # own HttpClient: pinned, or on Linux for the cipher policy (see NetScalerNitro.Tls)
+        $script:Client = [NetScalerNitro.Tls]::NewClient($PinnedPublicKey, $script:NoProxy, $script:SkipCert)
     }
     $how = if ($script:Pin) { " (pinned $($script:Pin))" } elseif ($script:SkipCert) { ' (certificate NOT checked)' } else { '' }
     Write-Host "Connecting to $NsIp as $($Credential.UserName)$how..."

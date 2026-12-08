@@ -11,6 +11,8 @@
 | `... failed (pinned sha256//...): The remote certificate was rejected by the provided RemoteCertificateValidationCallback` | Management certificate changed (renewed/replaced) or something else answers on the NSIP | `Get-NitroPin`, verify out of band, update the pin |
 | `-PinnedPublicKey must look like 'sha256//<44 base64 characters>'` | Pin without the `sha256//` prefix or truncated | Copy the full value |
 | `Unable to find type [NetScalerNitro.PinValidator]` / `ExportSubjectPublicKeyInfo` not found | PowerShell older than 7.2 | Update PowerShell, or use `-SkipCertificateCheck` |
+| Linux: `Authentication failed, see inner exception` / `The SSL connection could not be established` against a fresh VPX | Module older than the Linux cipher fix: the VPX offers only RSA key exchange, .NET on Linux refuses it | Update the module (start a new `pwsh` session after the update) |
+| `Unable to find type [NetScalerNitro.Tls]` or a missing method on it | An older module version is still loaded in this session | Start a new `pwsh` session |
 
 Without changing the scripts, the proxy can also be bypassed for the current PowerShell window:
 
