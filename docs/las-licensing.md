@@ -101,20 +101,28 @@ next renewal). An appliance that cannot be read (no answer, TLS/pin mismatch, lo
 - On a licensed appliance a new request also carries the last activation id (renewal / rehost in Citrix Cloud).
 - The **activation file** is signed by Citrix and names the identifier, the products and the validity.
 - It applies only on the NetScaler that created the request. Anywhere else: `License blob is invalid: blob not
-  applicable for this LPEID` (the script then stops and says so). A key pair copied from another VM is not accepted
-  (the NetScaler creates a new one).
+  applicable for this LPEID` (the script then stops and says so). A key pair copied from a VM with a different
+  identity is not accepted (`HMAC mismatch`, the NetScaler creates a new one); see "Rebuilt or moved VPX".
 - `apply ns laslicense` without `-fixedBandwidth` fails with `Failed to parse las license file`.
 - `show ns laslicense` is ACTIVE right after the import; the licensing mode (`show ns license`) switches to
   "LAS (Fixed Bandwidth)" after a reboot.
-- A `system backup` of a licensed appliance contains the activation key pair (private key): store it like a PFX.
+- `/nsconfig/license/las_key_pair/` (and any `system backup` of a licensed appliance, which includes it) holds the
+  activation private key: store it like a PFX.
 
 ## Rebuilt or moved VPX
 
-A rebuilt VPX keeps an offline activation only with the old VM's identity (same MAC on interface 0/1, same BIOS
-UUID) and a restored full system backup; otherwise create a new request and activate it in Citrix Cloud. On VMware
-ESXi, [netscaler-vpx-deploy](https://github.com/bensplittgerber/netscaler-vpx-deploy) reads the identity of the old
-VM (`-ShowIdentity`) and deploys the new one with it (`-MacAddress`, `-BiosUuid`); its `docs/vmware.md` has the
-validated rebuild steps. Never run two VMs with the same identity.
+A rebuilt VPX keeps an offline activation with the old VM's identity (same MAC on interface 0/1, same BIOS UUID) and
+two files back from the old one: `/nsconfig/license/las_key_pair/` (private key, public key, `device_hmac`) and the
+activation file. Then `apply ns laslicense -fixedBandwidth` and a warm reboot. A full system backup is **not** needed
+for the license (validated on 14.1-73.58, new VM on another ESXi host); restore one only if you also want the old
+configuration. `device_hmac` protects the key pair with a secret that follows the VM identity, so with a different
+BIOS UUID even a full backup is refused (`HMAC mismatch`). Without the old key pair: new request, Citrix Cloud,
+`-Action Activate`.
+
+On VMware ESXi, [netscaler-vpx-deploy](https://github.com/bensplittgerber/netscaler-vpx-deploy) reads the identity of
+the old VM (`-ShowIdentity`) and deploys the new one with it (`-MacAddress`, `-BiosUuid`); its `docs/vmware.md` has
+the validated rebuild steps. Keep a copy of `las_key_pair/` + the activation file per appliance after each
+activation. Never run two VMs with the same identity.
 
 The activation does **not** move to another hypervisor (seen ESXi -> KVM with the same MAC, UUID and a restored
 backup): the platform id changes and the VPX drops to Express. Path: new request on the new VPX (it carries the last

@@ -2,6 +2,13 @@
 
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based on [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- docs/las-licensing.md "Rebuilt or moved VPX": a rebuilt VPX with the same identity (MAC on 0/1 + BIOS UUID) keeps
+  its offline activation with only the old `/nsconfig/license/las_key_pair/` + the activation file restored, no full
+  system backup (validated on 14.1-73.58). Help text and the LPEID hint of `Invoke-NsLasLicense.ps1` match.
+
 ## [1.5.0] - 2026-12-07
 
 ### Added
