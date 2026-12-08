@@ -14,7 +14,7 @@ Each phase uses the existing tools; nothing new happens on the NetScaler that th
 ## Requirements
 
 - Everything in [getting-started.md](getting-started.md), plus for the Vpx phase the requirements of
-  **netscaler-vpx-deploy** (Windows, VMware PowerCLI, the VPX OVF on a datastore; see its `docs/vmware.md`).
+  **netscaler-vpx-deploy** (Windows or Linux with PowerShell 7, VMware PowerCLI, the VPX OVF on a datastore; on Linux an ISO tool or pre-built userdata ISO; see its `docs/vmware.md`). The VPX deployment phase itself was validated on Linux on 2026-12-08 (Ubuntu 26.04, ESXi 8.0.3, VPX 14.1-73.58); this is not a separate validation of the complete Deploy-NsSite workflow on Linux.
   The Vpx phase covers ESXi only. **KVM**: create the VPX with netscaler-vpx-deploy's `kvm/vpx-create.sh` on the
   host, run `Deploy-NsVpx.ps1 -InitNsroot -FirstLogin -Nsip ...` (prints the management key pin), then start here
   with `-SkipVpx -From Base -PinnedPublicKey 'sha256//...'` (see its `docs/kvm.md`).
@@ -25,6 +25,10 @@ Each phase uses the existing tools; nothing new happens on the NetScaler that th
   └── netscaler-vpx-deploy/
   ```
 - Your object files: copy `examples/` and adapt names, addresses and backends (see the README of `examples/`).
+
+## Integration boundary
+
+The standalone JSON/NITRO toolset intentionally remains usable without Ansible, Terraform, MCP or AI. The optional Vpx phase consumes the VPX deployment tool; do not turn external orchestration backends into required dependencies. The native Python NITRO implementation in netscaler-ops-mcp is a separate port of the step format and behavior, not a runtime dependency of this repository. Preserve JSON compatibility, safe re-run, journal/undo and relevant regression fixes across implementations; any future adapter is separately evaluated and tested.
 
 ## Site file
 
