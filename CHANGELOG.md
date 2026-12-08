@@ -2,7 +2,11 @@
 
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based on [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.5.1] - 2026-12-09
+
+Linux runner and re-run fixes. Validated live from a Linux runner (Ubuntu 26.04, PowerShell 7.7): an orchestrated
+re-run of a full site (base, certificates, objects) against a 14.1-73.58 HA pair changed nothing and wrote no
+journal.
 
 ### Fixed
 - Re-run of `sslprofile_ecccurve_binding` steps: the lookup before a bind did not know the `ecccurvename` field, so an
@@ -22,6 +26,9 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
 - docs/las-licensing.md "Rebuilt or moved VPX": a rebuilt VPX with the same identity (MAC on 0/1 + BIOS UUID) keeps
   its offline activation with only the old `/nsconfig/license/las_key_pair/` + the activation file restored, no full
   system backup (validated on 14.1-73.58). Help text and the LPEID hint of `Invoke-NsLasLicense.ps1` match.
+- docs/end-to-end.md: the Vpx phase requirements name Windows or Linux (netscaler-vpx-deploy 1.5.0); new section
+  "Integration boundary" (the JSON/NITRO toolset stays usable without external orchestration).
+- docs/linux.md, docs/troubleshooting.md: the TLS cipher note for a fresh VPX on Linux.
 
 ## [1.5.0] - 2026-12-07
 
