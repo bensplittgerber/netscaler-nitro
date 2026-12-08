@@ -24,8 +24,8 @@
     Request and Activate support -WhatIf / -Confirm; -WhatIf does not log in.
 
     An activation applies only on the NetScaler that created the request (bound to its key pair and identity). A
-    rebuilt VPX keeps it only with the same MAC on interface 0/1, the same BIOS UUID, the same hypervisor and a
-    restored full system backup - see docs/las-licensing.md. Observed on 14.1 builds 73.46 / 73.49 / 73.58; not
+    rebuilt VPX keeps it only with the same MAC on interface 0/1, the same BIOS UUID, the same hypervisor and the old
+    /nsconfig/license/las_key_pair/ restored (no full backup needed) - see docs/las-licensing.md. Observed on 14.1 builds 73.46 / 73.49 / 73.58; not
     documented by NetScaler in this form.
 
 .EXAMPLE
@@ -244,7 +244,7 @@ try {
         -Body @{ nslaslicense = @{ filename = $name; filelocation = $licDir; fixedbandwidth = $true } }
     if ($a.ErrorCode -ne 0 -and $a.Message -match 'LPEID') {
         Write-Host ('The activation does not fit this NetScaler: it belongs to the one that created the request (other ' +
-            'appliance, or a rebuild without the same identity + full backup). Create a new request (-Action Request).') -ForegroundColor Yellow
+            'appliance, or a rebuild without the same identity + the old las_key_pair). Create a new request (-Action Request).') -ForegroundColor Yellow
     }
     [void](Write-NitroResult "apply ns laslicense -fileName $name -fileLocation $licDir -fixedBandwidth" $a)
     Write-Host '  after the import:'
