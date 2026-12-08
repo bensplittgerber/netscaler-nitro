@@ -50,7 +50,7 @@ $listener.Start()
 $server = Start-ThreadJob -ArgumentList $listener, $state, $keyOf -ScriptBlock {
     param($listener, $state, $keyOf)
     # Resources that answer a re-add with success (F11 behaviour seen on 14.1)
-    $silent = 'authenticationpolicylabel', 'authenticationpolicylabel_authenticationpolicy_binding', 'vpnvserver_vpnsessionpolicy_binding'
+    $silent = 'authenticationpolicylabel', 'authenticationpolicylabel_authenticationpolicy_binding', 'vpnvserver_vpnsessionpolicy_binding', 'sslprofile_ecccurve_binding'
     while ($listener.IsListening) {
         try { $ctx = $listener.GetContext() } catch { break }
         $req  = $ctx.Request
@@ -101,14 +101,14 @@ $server = Start-ThreadJob -ArgumentList $listener, $state, $keyOf -ScriptBlock {
                     }
                 }
                 'PUT' {
-                    $dup = $mine | Where-Object { ($_.data.policyname ?? $_.data.policy ?? $_.data.ciphername) -eq ($data.policyname ?? $data.policy ?? $data.ciphername) }
+                    $dup = $mine | Where-Object { ($_.data.policyname ?? $_.data.policy ?? $_.data.ciphername ?? $_.data.ecccurvename) -eq ($data.policyname ?? $data.policy ?? $data.ciphername ?? $data.ecccurvename) }
                     if ($dup -and $res -notin $silent) { $code = 409; $out = @{ errorcode = 273; message = 'Resource already exists' } }
                     elseif (-not $dup) { [void]$state.bindings.Add(@{ resource = $res; key = $parentKey; data = $data }) }
                 }
                 'DELETE' {
                     $argText = [uri]::UnescapeDataString(($req.Url.Query -replace '^\?args=', ''))
                     $val = ($argText -split ',' | ForEach-Object { ($_ -split ':', 2)[1] }) | Select-Object -First 1
-                    $hit = $mine | Where-Object { ($_.data.policyname ?? $_.data.policy ?? $_.data.ciphername) -eq $val } | Select-Object -First 1
+                    $hit = $mine | Where-Object { ($_.data.policyname ?? $_.data.policy ?? $_.data.ciphername ?? $_.data.ecccurvename) -eq $val } | Select-Object -First 1
                     if ($hit) { $state.bindings.Remove($hit) } else { $code = 404; $out = @{ errorcode = 258; message = 'No such resource' } }
                 }
             }
@@ -158,6 +158,8 @@ $config = Join-Path $work 'rerun-test.json'
         @{ resource = 'sslcipher';                 data = @{ ciphergroupname = 'cg_test' } }
         @{ resource = 'sslcipher_sslciphersuite_binding'; data = @{ ciphergroupname = 'cg_test'; ciphername = 'TLS1.3-AES256-GCM-SHA384'; cipherpriority = 1 } }
         @{ resource = 'sslprofile_sslcipher_binding'; data = @{ name = 'ssl_prof_test'; ciphername = 'cg_test'; cipherpriority = 1 } }
+        # NetScaler answers a repeated curve bind with success: only the lookup can tell it was there (ecccurvename)
+        @{ resource = 'sslprofile_ecccurve_binding'; data = @{ name = 'ssl_prof_test'; ecccurvename = 'X_25519' } }
         @{ resource = 'vpnurl';                    data = @{ urlname = 'bm_test'; linkname = 'test (RDP)'; actualurl = 'rdp://jump01.example.org' } }
         @{ resource = 'auditsyslogaction';         data = @{ name = 'sla_test'; serverip = '192.0.2.20'; serverport = 5140; transport = 'TCP' } }
         @{ resource = 'auditsyslogpolicy';         data = @{ name = 'slp_test'; rule = 'true'; action = 'sla_test' } }
@@ -189,8 +191,8 @@ try {
     $j = Get-Journals
     Assert ($j.Count -eq 1) 'one journal written'
     $entries = @((Get-Content -Raw $j[0].FullName | ConvertFrom-Json).entries)
-    $names = @($entries | ForEach-Object { "$($_.resource)|$($_.key)|$($_.args.policyname)$($_.args.ciphername)" })
-    Assert ($entries.Count -eq 10) "10 journal entries (got $($entries.Count): $($names -join '; '))"
+    $names = @($entries | ForEach-Object { "$($_.resource)|$($_.key)|$($_.args.policyname)$($_.args.ciphername)$($_.args.ecccurvename)" })
+    Assert ($entries.Count -eq 11) "11 journal entries (got $($entries.Count): $($names -join '; '))"
     Assert ($names -contains 'vpnurl|bm_test|') 'bookmark journaled with key urlname'
     $glob = $entries | Where-Object resource -eq 'auditsyslogglobal_auditsyslogpolicy_binding'
     Assert ($glob -and $glob.global -and $glob.args.policyname -eq 'slp_test') 'global syslog binding journaled as global, by policyname'
@@ -198,6 +200,7 @@ try {
     Assert (-not ($names -match 'auth_pol_existing')) 'pre-existing label binding NOT journaled (F11)'
     Assert (-not ($names -match '^vpnvserver_vpnsessionpolicy_binding')) 'pre-existing (silent) vserver binding NOT journaled (F11)'
     Assert ($names -contains 'sslcipher_sslciphersuite_binding|cg_test|TLS1.3-AES256-GCM-SHA384') 'cipher binding journaled with group key + ciphername'
+    Assert ($names -contains 'sslprofile_ecccurve_binding|ssl_prof_test|X_25519') 'curve binding journaled with profile key + ecccurvename'
 
     Write-Host "`n== 3. re-run" -ForegroundColor Cyan
     $state.requests.Clear()
@@ -207,7 +210,7 @@ try {
     Assert ($out -notmatch 'already bound|already exists') 're-run [EXISTS] all come from the lookup, not from an error'
     Assert ((Get-Journals).Count -eq 1) 're-run wrote no second journal'
     Assert ($out -match 'No journal written') 're-run says "No journal written"'
-    Assert (([regex]::Matches($out, '\[EXISTS\]')).Count -eq 14) 'all 14 steps [EXISTS]'
+    Assert (([regex]::Matches($out, '\[EXISTS\]')).Count -eq 15) 'all 15 steps [EXISTS] (incl. the curve binding)'
 
     Write-Host "`n== 4. undo of the first journal" -ForegroundColor Cyan
     $state.requests.Clear()

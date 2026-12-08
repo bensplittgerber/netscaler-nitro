@@ -269,7 +269,7 @@ $script:NitroKeys = 'name','servicegroupname','monitorname','certkey','vserverna
 # Extra arguments a binding DELETE needs (all fields of the step except the key)
 $script:NitroBindingArgs = 'policy','policyname','servicename','servername','servicegroupname','port','ip','ipaddress','netmask',
                            'ifnum','certkeyname','staserver','monitor_name','bindpoint','ca','snicert','username','groupname',
-                           'ciphername','portaltheme','urlname','lbvserver'
+                           'ciphername','ecccurvename','portaltheme','urlname','lbvserver'
 # Binding fields that GET returns under another name than the add/delete uses (NetScaler 14.1:
 # sslprofile_sslcipher_binding / sslvserver_sslcipher_binding return a cipher group or alias as cipheraliasname)
 $script:NitroGetAliases = @{ ciphername = 'cipheraliasname' }

@@ -5,6 +5,10 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
 ## [Unreleased]
 
 ### Fixed
+- Re-run of `sslprofile_ecccurve_binding` steps: the lookup before a bind did not know the `ecccurvename` field, so an
+  existing curve binding was sent again. NetScaler answers that with success, so the step showed `[OK]` instead of
+  `[EXISTS]` and was written to the journal - an undo of that journal would have removed curves that were there
+  before. `ecccurvename` is now an identifying binding argument (lookup and undo). Test-NsObjects covers it.
 - Linux: NITRO to a fresh VPX (before the default SSL profile is enabled) failed in the TLS handshake. Its management
   HTTPS offers only RSA key exchange, and .NET on Linux allows only forward-secret suites by default (Windows
   SChannel accepts RSA key exchange). On Linux the module now adds `TLS_RSA_WITH_AES_256/128_GCM_*` to the default
