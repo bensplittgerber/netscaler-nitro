@@ -4,6 +4,16 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Fixed
+- Linux: NITRO to a fresh VPX (before the default SSL profile is enabled) failed in the TLS handshake. Its management
+  HTTPS offers only RSA key exchange, and .NET on Linux allows only forward-secret suites by default (Windows
+  SChannel accepts RSA key exchange). On Linux the module now adds `TLS_RSA_WITH_AES_256/128_GCM_*` to the default
+  suites for its own connections (`CipherSuitesPolicy`, nothing system-wide), and every request uses the module's
+  `HttpClient` (pinned, `-SkipCertificateCheck` or normal validation). `Get-NitroPin` uses the same policy. Windows
+  and macOS are unchanged (OS default suites, `Invoke-RestMethod` without a pin). New helper type
+  `NetScalerNitro.Tls`; `[NetScalerNitro.PinValidator]::NewClient(pin, noProxy)` still works for outside callers.
+  Same fix as netscaler-vpx-deploy's `Deploy-NsVpx.ps1`, validated there with a Linux runner against a fresh VPX.
+
 ### Changed
 - docs/las-licensing.md "Rebuilt or moved VPX": a rebuilt VPX with the same identity (MAC on 0/1 + BIOS UUID) keeps
   its offline activation with only the old `/nsconfig/license/las_key_pair/` + the activation file restored, no full

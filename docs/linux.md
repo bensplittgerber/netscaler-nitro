@@ -21,6 +21,7 @@ pwsh --version
 | Execution policy / `Unblock-File` | Not needed |
 | Line endings | CRLF from Windows is fine |
 | Proxy | `HTTP_PROXY` / `HTTPS_PROXY` environment variables are used if set; `-NoProxy` bypasses them |
+| TLS cipher suites | .NET on Linux allows only forward-secret (ECDHE) suites by default; a fresh VPX offers only RSA key exchange until the default SSL profile is enabled. The module adds the two RSA AES-GCM suites for its own connections, so this needs nothing from you |
 
 ## Run
 
