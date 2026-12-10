@@ -82,6 +82,39 @@ force ha failover -force          # CLI on the primary
   on it (or `-SaveConfig`) and run the script again.
 - Fail back afterwards only if something depends on which node is primary.
 
+## Is a newer build available? (NetScaler Console service)
+
+`Get-NsConsoleFirmware.ps1` answers that for every NetScaler managed by NetScaler Console service (Citrix Cloud).
+It only reads: login, the instance list, the image library, logout. It does not download a build and does not start
+an upgrade.
+
+```powershell
+$cred = Get-Credential        # user name = service principal ID, password = secret
+./scripts/Get-NsConsoleFirmware.ps1 -ConsoleUrl https://<pop>.adm.cloud.com -Credential $cred
+```
+```
+Name Ip         Ha        State Current    Latest     Status   Image                      EndOfLife
+---- --         --        ----- -------    ------     ------   -----                      ---------
+ns01 192.0.2.11 Secondary Up    14.1-73.58 14.1-73.66 [UPDATE] build-14.1-73.66_nc_64.tgz 2030-08-08
+ns02 192.0.2.12 Primary   Up    14.1-73.58 14.1-73.66 [UPDATE] build-14.1-73.66_nc_64.tgz 2030-08-08
+ns03 192.0.2.21 Primary   Up    14.1-73.66 14.1-73.66 [OK]                                2030-08-08
+3 instance(s): 1 on the newest standard build, 2 with an update available, 0 unknown
+```
+
+- **Service principal:** Citrix Cloud > Identity and Access Management > API Access > Service principals, custom
+  access, NetScaler Console `ReadOnly`. `<pop>.adm.cloud.com` is the host in the browser's address bar when the
+  Console is open.
+- **Same release, same flavor:** an instance on 14.1 is compared with the newest 14.1 build, never with another
+  release. `-Flavor Fips` or `-Flavor Linux` compares with those images instead of the standard `_nc_64` builds.
+- **`[UNKNOWN]`:** the instance's version is not readable (for example it is down) or the library has no build for
+  its release.
+- **`-Instance`** takes host names or NSIPs with wildcards; **`-PassThru`** returns objects
+  (`... -PassThru | Where-Object UpdateAvailable`).
+- The `Image` column is the name a Console upgrade job takes as its image. The build itself is fetched by Console
+  during the job; there is no file to download for `Update-NsFirmware.ps1` from this source.
+- The image library request is the one the Console GUI sends. It is not in the published NITRO reference and can
+  change; the script then stops with a message that says so.
+
 ## Requirements
 
 - 7 GB free in `/var`, 200 MB in `/flash` (the pre-check verifies it). Delete old builds from `/var/nsinstall`.

@@ -104,6 +104,7 @@ netscaler-nitro/
 │   ├── Undo-NsObjects.ps1         removes a previous deployment using its journal
 │   ├── Invoke-NsDeployment.ps1    runs several object files in order (one-flow), prompts secrets once
 │   ├── Update-NsFirmware.ps1      firmware upgrade of one node: upload, pre-check, install, reboot, verify
+│   ├── Get-NsConsoleFirmware.ps1  read-only: is a newer build available? (via NetScaler Console service)
 │   ├── Invoke-NsLasLicense.ps1    offline LAS licensing: status of many appliances, request, activation
 │   └── Deploy-NsSite.ps1          end to end from one site file: new VPX -> base -> certificates -> objects
 ├── templates/                     all supported patterns, every step disabled ("skip": true)
@@ -127,6 +128,7 @@ netscaler-nitro/
 ├── tests/
 │   ├── Test-NsObjects.ps1         offline test against a fake NITRO API (dry run, journal, re-run, undo)
 │   ├── Test-NsFirmware.ps1        offline test of the firmware upgrade flow
+│   ├── Test-NsConsoleFirmware.ps1 offline test of the firmware check (fake Console service API)
 │   ├── Test-NsLasLicense.ps1      offline test of the LAS status / request / activation flow
 │   └── Test-NsSite.ps1            offline test of the end-to-end site deploy (fake NITRO over TLS, VPX stub)
 ├── configs/                       your real environment configs - ignored by git (no secrets in here!)
@@ -186,6 +188,7 @@ netscaler-vpx-deploy: [docs/end-to-end.md](docs/end-to-end.md).
 ```powershell
 ./tests/Test-NsObjects.ps1    # no NetScaler needed: fake NITRO API on 127.0.0.1
 ./tests/Test-NsFirmware.ps1   # firmware upgrade flow against a fake NITRO API
+./tests/Test-NsConsoleFirmware.ps1 # firmware check against a fake Console service API
 ./tests/Test-NsLasLicense.ps1 # LAS licensing (status of several appliances, request, activation)
 ./tests/Test-NsSite.ps1       # end-to-end site deploy: phases, pin on first contact, -From / -SkipVpx, CRL upload
 ```
