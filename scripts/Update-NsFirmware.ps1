@@ -20,6 +20,8 @@
       5. NITRO pre-check (install -preCheck: disk space, saved/synced config, licenses, ...). NITRO answers 201 even
          with warnings, so the result file /var/tmp/install_pre_check.<job>.json is read: any warning or failure
          stops the run. -PreCheckOnly stops here
+         -IgnoreCertCheckErrors goes on although the SSL certKey digest check warns (NITRO ignorecertcheckerrors):
+         for a certKey whose files differ per node by design, e.g. ns-server-certificate on an HA secondary
       6. NITRO install, async: the job is followed until it ends. Without -DeleteOldKernels the installer runs in API
          mode and KEEPS the old kernel on /flash (rollback = select it in the boot loader); it does not reboot.
          -DeleteOldKernels sends "y" = -answerYesToAll: old kernels, signatures and RSA keys are deleted and the node
@@ -52,6 +54,7 @@ param(
     [Parameter(ParameterSetName = 'File')][string]$SshKey,       # private key for scp; default: scp asks for the password
     [switch]$SaveConfig,                # save an unsaved running config before the backup (default: stop)
     [switch]$IgnoreUnsavedConfig,       # install anyway (NITRO ignoreUnsavedConfig); unsaved changes are lost at the reboot
+    [switch]$IgnoreCertCheckErrors,     # install although the certKey digest check warns (NITRO ignorecertcheckerrors)
     [switch]$NoBackup,
     [switch]$PreCheckOnly,
     [switch]$NoReboot,
@@ -209,6 +212,7 @@ try {
     Write-Step "Pre-check $url"
     $pre = @{ url = $url; precheck = $true }
     if ($IgnoreUnsavedConfig) { $pre.ignoreUnsavedConfig = $true }
+    if ($IgnoreCertCheckErrors) { $pre.ignorecertcheckerrors = $true }
     $r = Invoke-Nitro -Method POST -Resource 'install' -Body @{ install = $pre }
     if ($r.ErrorCode -ne 0) { throw "Pre-check failed: $($r.ErrorCode) $($r.Message)" }
     $pc = Get-PreCheckResult
@@ -216,7 +220,9 @@ try {
         Write-Host '  [WARN]    pre-check accepted, but its result file (/var/tmp/install_pre_check.<job>.json) could not be read' -ForegroundColor Yellow
     } else {
         $issues = @($pc.pre_checks.PSObject.Properties | Where-Object { $_.Value.status -ne 'success' })
-        $ignored = @($issues | Where-Object { $IgnoreUnsavedConfig -and $_.Name -eq 'config_unsaved' })
+        # the pre-check reports these two as warnings even when the override is sent; the installer then honours it
+        $ignored = @($issues | Where-Object { ($IgnoreUnsavedConfig -and $_.Name -eq 'config_unsaved') -or
+                                              ($IgnoreCertCheckErrors -and $_.Name -eq 'certificate_digest_verification') })
         $fatal   = @($issues | Where-Object { $_ -notin $ignored })
         foreach ($i in $issues) {
             $tag = if ($i -in $ignored) { 'IGNORED' } else { $i.Value.status.ToUpper() }
@@ -234,6 +240,7 @@ try {
     $body = @{ url = $url; Async = $true }
     if ($DeleteOldKernels) { $body.y = $true }
     if ($IgnoreUnsavedConfig) { $body.ignoreUnsavedConfig = $true }
+    if ($IgnoreCertCheckErrors) { $body.ignorecertcheckerrors = $true }
     $r = Invoke-Nitro -Method POST -Resource 'install' -Body @{ install = $body }
     if ($r.ErrorCode -ne 0) { throw "Install failed to start: $($r.ErrorCode) $($r.Message)" }
     $jobId = "$(@($r.Data.install)[0].id)"
@@ -284,6 +291,7 @@ Start-Sleep -Seconds (4 * $PollSeconds)
 $end = (Get-Date).AddMinutes($TimeoutMinutes)
 $after = $null
 $seen = $null
+$otherKey = 0
 while ((Get-Date) -lt $end -and -not $after) {
     try {
         Connect-Node 6>$null
@@ -291,9 +299,23 @@ while ((Get-Date) -lt $end -and -not $after) {
         # the node may still answer on the old build for a few seconds before it goes down
         if ($seen -match [regex]::Escape($target) + '\.') { $after = $seen; break }
         Disconnect-Nitro 6>$null
+        $otherKey = 0
         Write-Host "  still on the old build ($((Get-Date).ToString('HH:mm:ss')))" -ForegroundColor DarkGray
     } catch {
-        Write-Host "  not answering yet ($((Get-Date).ToString('HH:mm:ss')))" -ForegroundColor DarkGray
+        # a node that is up but presents another management key is not "down": the pinned login can never succeed.
+        # Seen on an HA secondary: its first reboot after the HA join loads the primary's ns-server certificate
+        # (copied by the HA file sync). Stop after three such answers in a row instead of waiting for the timeout.
+        $livePin = $null
+        if ($PinnedPublicKey) { try { $livePin = Get-NitroPin -NsIp $NsIp } catch { } }
+        if ($livePin -and $livePin -ne $PinnedPublicKey) {
+            if (++$otherKey -ge 3) {
+                throw "$NsIp is up again, but its management certificate has another key: $livePin (pinned: $PinnedPublicKey). The reboot loaded a different ns-server certificate - on an HA secondary usually the primary's, copied by the HA file sync. Compare the new pin with the peer's pin (or out of band), then run again with -PinnedPublicKey '<new pin>' to verify the build."
+            }
+            Write-Host "  answers with another key than the pinned one ($((Get-Date).ToString('HH:mm:ss')))" -ForegroundColor Yellow
+        } else {
+            $otherKey = 0
+            Write-Host "  not answering yet ($((Get-Date).ToString('HH:mm:ss')))" -ForegroundColor DarkGray
+        }
     }
     Start-Sleep -Seconds $PollSeconds
 }

@@ -81,6 +81,7 @@ $server = Start-ThreadJob -ArgumentList $listener, $state -ScriptBlock {
                         # like the device: HTTP 201 / errorcode 0 even with warnings; the details are in the result file
                         $checks = [ordered]@{ disk_space = @{ label = 'Disk Space Availability Check'; status = 'success'; message = 'Sufficient disk space' } }
                         if ($state.configChanged) { $checks.config_unsaved = @{ label = 'Unsaved Configuration Check'; status = 'warning'; message = 'Config has been modified since last saved' } }
+                        if ($state.certDigestWarn) { $checks.certificate_digest_verification = @{ label = 'SSL Certificate File Integrity Check'; status = 'warning'; message = 'Certificate digest verification failed. This may indicate missing or tampered certificate/key files.' } }
                         if ($state.precheckWarn) { $checks.gateway_logon_customized = @{ label = 'Customized Portal Logon Pages Check'; status = 'warning'; message = 'Customized portal logon pages found' } }
                         $bad = @($checks.Values | Where-Object { $_.status -ne 'success' }).Count
                         $state.precheckJson = @{ global_status = $(if ($bad) { 'warning' } else { 'success' }); pre_checks = $checks
@@ -91,6 +92,8 @@ $server = Start-ThreadJob -ArgumentList $listener, $state -ScriptBlock {
                     $state.installY = [bool]$b.y; $state.jobPolls = 0; $code = 201
                     # like the device: API mode aborts on unsaved config unless ignoreUnsavedConfig is sent
                     $state.installUnsavedFail = $state.configChanged -and -not $b.ignoreUnsavedConfig
+                    # like the installer: a certKey digest mismatch aborts the API install unless ignorecertcheckerrors is sent
+                    if ($state.certDigestWarn -and -not $b.ignorecertcheckerrors) { $state.installUnsavedFail = $true }
                     $out.install = @(@{ id = '211' })
                     if ($b.y) { $state.version = $state.target; $state.loginFailures = 2 }   # -Y: installs and reboots by itself
                 }
@@ -103,7 +106,7 @@ $server = Start-ThreadJob -ArgumentList $listener, $state -ScriptBlock {
                 elseif ($state.jobPolls -lt 2) { $out.nsjob = @(@{ id = 211; status = 'InProgress'; timeelapsed = 30 }) }
                 else { $out.nsjob = @(@{ id = 211; status = 'Success'; timeelapsed = 90; errorcode = 5221; message = 'The configuration changes will not take effect until the system is rebooted' }) }
             }
-            '^reboot$' { $code = 201; $state.version = $state.target; $state.loginFailures = 2 }
+            '^reboot$' { $code = 201; $state.version = $state.target; $state.loginFailures = $state.rebootLoginFailures }
         }
         if ($abort) { $abort = $false; $ctx.Response.Abort(); continue }
         $bytes = [Text.Encoding]::UTF8.GetBytes(($out | ConvertTo-Json -Depth 10 -Compress))
@@ -149,7 +152,7 @@ function Get-Writes { @($state.requests | Where-Object { $_ -match '^POST (insta
 function Reset-Fake([string]$Role = 'Secondary') {
     $state.version = '73.46'; $state.ha[0].state = $Role; $state.loginFailures = 0; $state.precheckFail = $false
     $state.configChanged = $false; $state.precheckWarn = $false; $state.precheckJson = $null; $state.installUnsavedFail = $false
-    $state.jobResetOnce = $false
+    $state.jobResetOnce = $false; $state.certDigestWarn = $false; $state.rebootLoginFailures = 2
     $state.uploaded = $null; $state.installY = $false; $state.requests.Clear()
 }
 
@@ -255,12 +258,41 @@ try {
     Assert ($r.Out -match '\[IGNORED\] Unsaved Configuration Check' -and $r.Out -match '\[OK\]\s+NS14\.1: Build 73\.58') 'warning shown as IGNORED, upgraded'
     $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.58_nc_64.tgz'; IgnoreUnsavedConfig = $true; SaveConfig = $true }
     Assert ($r.Error -match 'not both') 'with -SaveConfig: refused'
+
+    Write-Host "`n== 12. -IgnoreCertCheckErrors" -ForegroundColor Cyan
+    Reset-Fake; $state.certDigestWarn = $true
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.58_nc_64.tgz'; NoBackup = $true }
+    Assert ($r.Error -match 'Pre-check warning: certificate_digest_verification \(13/14') "without the switch: stops on the digest warning ($($r.Error))"
+    Assert (-not ((Get-Writes) -match '"Async"')) 'no install sent'
+    Reset-Fake; $state.certDigestWarn = $true
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.58_nc_64.tgz'; IgnoreCertCheckErrors = $true }
+    $w = @(Get-Writes)
+    Assert (-not $r.Error) "no error ($($r.Error))"
+    Assert (@($w | Where-Object { $_ -match '^POST install' -and $_ -match '"ignorecertcheckerrors":true' }).Count -eq 2) 'ignorecertcheckerrors sent with pre-check and install'
+    Assert (-not ($w -match '"ignoreUnsavedConfig"')) 'ignoreUnsavedConfig not sent'
+    Assert ($r.Out -match '\[IGNORED\] SSL Certificate File Integrity Check' -and $r.Out -match '\[OK\]\s+NS14\.1: Build 73\.58') 'warning shown as IGNORED, upgraded'
+    Reset-Fake; $state.certDigestWarn = $true; $state.precheckWarn = $true
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.58_nc_64.tgz'; IgnoreCertCheckErrors = $true; NoBackup = $true }
+    Assert ($r.Error -match 'Pre-check warning: gateway_logon_customized \(12/14') "another warning still stops the run ($($r.Error))"
+
+    Write-Host "`n== 13. another management key after the reboot" -ForegroundColor Cyan
+    # the fake speaks plain HTTP, so the pin is never checked: the login fails (503) while the module copy reports
+    # another live key - what a pinned login sees when the node comes back with a different ns-server certificate
+    Add-Content (Join-Path $work 'NetScalerNitro.psm1') "`nfunction Get-NitroPin { param([string]`$NsIp) `$global:FakeLivePin }`nExport-ModuleMember -Function *"
+    $pinOld = 'sha256//' + ('A' * 43) + '='; $pinNew = 'sha256//' + ('B' * 43) + '='
+    Reset-Fake; $state.rebootLoginFailures = 50; $global:FakeLivePin = $pinNew
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.58_nc_64.tgz'; NoBackup = $true; PinnedPublicKey = $pinOld }
+    Assert ($r.Error -match 'has another key' -and $r.Error -match [regex]::Escape($pinNew)) "stops and names the live key ($("$($r.Error)".Substring(0, [Math]::Min(90, "$($r.Error)".Length)))...)"
+    Assert (@($r.Out -split "`n" | Where-Object { $_ -match 'answers with another key' }).Count -eq 2) 'two notices, stopped at the third answer'
+    Reset-Fake; $global:FakeLivePin = $pinOld
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.58_nc_64.tgz'; NoBackup = $true; PinnedPublicKey = $pinOld }
+    Assert (-not $r.Error -and $r.Out -match 'not answering yet' -and $r.Out -match '\[OK\]\s+NS14\.1: Build 73\.58') "same key: waits as before, upgraded ($($r.Error))"
 }
 finally {
     $listener.Stop()
     $server | Stop-Job -PassThru | Remove-Job -Force
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Variable FakeState, FakeUpload -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable FakeState, FakeUpload, FakeLivePin -Scope Global -ErrorAction SilentlyContinue
 }
 
 Write-Host ''

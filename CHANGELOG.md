@@ -2,6 +2,25 @@
 
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based on [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `Update-NsFirmware.ps1 -IgnoreCertCheckErrors`: goes on although the pre-check warns
+  `certificate_digest_verification` (the digest stored with a certKey does not match its files). Sends NITRO
+  `ignorecertcheckerrors` with the pre-check and the install; the warning shows as `[IGNORED]`, any other warning
+  still stops the run. Needed on an HA secondary that warns for `ns-server-certificate` only. Validated live: 14.1-73.58 -> 14.1-73.66 on an HA pair with a LAS license (secondary with the switch, old
+  primary 14/14 without it; license `ACTIVE` on both nodes afterwards).
+
+### Fixed
+- `Update-NsFirmware.ps1`: after the reboot, a node that answers with another management key than
+  `-PinnedPublicKey` was reported as "not answering yet" until the timeout (30 minutes). The wait now stops after
+  three such answers and names the key the node presents. Seen on an HA secondary: its first reboot after the HA
+  join loads the primary's certificate.
+
+### Changed
+- [docs/firmware-upgrade.md](docs/firmware-upgrade.md): new section "Certificate digest check" (what the check
+  compares, how to list the certKeys, what to do), HA notes on the secondary's management certificate and on LAS.
+
 ## [1.5.1] - 2026-12-09
 
 Linux runner and re-run fixes. Validated live from a Linux runner (Ubuntu 26.04, PowerShell 7.7): an orchestrated
