@@ -9,6 +9,8 @@
       1. local SHA256 of -BuildFile (compared with -Sha256 when given)
       2. NITRO login to the node itself (its NSIP, not a floating SNIP): current build, HA role
          - already on the target build -> nothing to do
+         - another release line than the running one (e.g. 14.1 -> 15.1) -> stops unless -AllowReleaseChange
+         - an older build (downgrade) -> stops unless -AllowDowngrade (a lower release needs both switches)
          - HA primary -> stops (upgrade the secondary first, then "force ha failover", then this node) unless -Force
          - unsaved running config -> stops (the installer refuses it in API mode) unless -SaveConfig (save first) or
            -IgnoreUnsavedConfig (NITRO ignoreUnsavedConfig; unsaved changes are lost at the reboot)
@@ -66,6 +68,8 @@ param(
     [switch]$NoReboot,
     [switch]$DeleteOldKernels,
     [switch]$Force,                     # allow upgrading an HA primary
+    [switch]$AllowReleaseChange,        # allow a build of another release line (e.g. 14.1 -> 15.1); default: refused
+    [switch]$AllowDowngrade,            # allow an older build than the running one; default: refused
     [int]$TimeoutMinutes = 30,
     [int]$PollSeconds = 15,             # job polling; the reboot wait uses 4x this before the first login attempt
     [Parameter(ParameterSetName = 'File')][string]$ScpCommand = 'scp.exe'   # tests replace it with a stub
@@ -155,6 +159,7 @@ $fileName = if ($BuildFile) { Split-Path -Leaf $BuildFile } else { Split-Path -L
 if ($fileName -notmatch '^build-(\d+\.\d+)-(\d+\.\d+)_nc_64\.tgz$') {
     throw "'$fileName' does not look like a NetScaler build (build-<release>-<build>_nc_64.tgz)."
 }
+$targetRelease = $Matches[1]; $targetBuild = $Matches[2]
 $target = "NS$($Matches[1]): Build $($Matches[2])"     # as in "NetScaler NS14.1: Build 73.58.nc, ..."
 if ($BuildFile) {
     $BuildFile = (Resolve-Path $BuildFile).Path
@@ -187,6 +192,20 @@ try {
     if ($before -match [regex]::Escape($target) + '\.') {
         Write-Host "  [OK]      already on $target - nothing to do" -ForegroundColor Green
         return
+    }
+    # release line and direction: a build of another release (14.1 -> 15.1) or an older build is refused unless
+    # explicitly allowed - Console's image library lists every release next to each other
+    if ($before -notmatch 'NS(\d+\.\d+): Build (\d+\.\d+)') { throw "Cannot read the running release from '$before' - nothing changed." }
+    $runRelease = $Matches[1]; $runBuild = $Matches[2]
+    $older = [version]$targetRelease -lt [version]$runRelease -or ($targetRelease -eq $runRelease -and [version]$targetBuild -lt [version]$runBuild)
+    if ($targetRelease -ne $runRelease) {
+        $what = "release change $runRelease -> $targetRelease$(if ($older) { ' (downgrade)' })"
+        if (-not $AllowReleaseChange) { throw "Target $target is a $what. Only builds of the running release ($runRelease) are installed unless -AllowReleaseChange is given - nothing changed." }
+        if ($older -and -not $AllowDowngrade) { throw "Target $target is a $what - add -AllowDowngrade as well. Nothing changed." }
+        Write-Host "  [WARN]    $what (-AllowReleaseChange)" -ForegroundColor Yellow
+    } elseif ($older) {
+        if (-not $AllowDowngrade) { throw "Target $target is OLDER than the running build $runRelease-$runBuild (downgrade). Use -AllowDowngrade if that is intended - nothing changed." }
+        Write-Host "  [WARN]    downgrade $runRelease-$runBuild -> $targetRelease-$targetBuild (-AllowDowngrade)" -ForegroundColor Yellow
     }
     if ($ha.Pair -and $ha.State -eq 'Primary' -and -not $Force) {
         throw "This node is the HA PRIMARY. Upgrade the secondary first, then 'force ha failover', then this node (or -Force)."
