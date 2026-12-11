@@ -2,6 +2,15 @@
 
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based on [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `Update-NsFirmware.ps1` release line guard: a build of another release line than the running one (e.g. 14.1 ->
+  15.1) is refused before anything is uploaded unless `-AllowReleaseChange` is given; an older build (downgrade) is
+  refused unless `-AllowDowngrade`. A lower release needs both. With a switch the script prints `[WARN]` and goes on;
+  `-WhatIf` shows the same stop. NetScaler Console's image library lists all releases side by side, which makes a
+  wrong pick easy.
+
 ## [1.6.0] - 2026-12-11
 
 Firmware upgrade hardening. Validated live: 14.1-73.58 -> 14.1-73.66 on HA pairs with a LAS license, including Online

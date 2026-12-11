@@ -24,7 +24,7 @@ failover.
 | Step | How | Notes |
 |---|---|---|
 | 1. checksum | `Get-FileHash` | compared with `-Sha256` when given |
-| 2. node check | `GET nsversion`, `GET hanode`, `GET nsconfig` | already on the target build: stops, nothing to do. HA **primary**: stops (`-Force` to override). **Unsaved config** (`configchanged`): stops before the upload (`-SaveConfig` saves it before the backup) |
+| 2. node check | `GET nsversion`, `GET hanode`, `GET nsconfig` | already on the target build: stops, nothing to do. **Another release line** or an **older build**: stops (see [Release line and downgrade](#release-line-and-downgrade)). HA **primary**: stops (`-Force` to override). **Unsaved config** (`configchanged`): stops before the upload (`-SaveConfig` saves it before the backup) |
 | 3. build onto the node | `-BuildFile`: `scp` to `/var/nsinstall/<file>`, size checked with `GET systemfile?args=filelocation:/var/nsinstall` (listing); `-BuildUrl`: the NetScaler downloads it | NITRO itself cannot upload a 1+ GB build (`systemfile` takes base64 inside JSON). A `GET systemfile` with a file name returns the content and fails with "File too large" for a build, so the script reads the folder listing |
 | 3b. old builds (`-RemoveOldBuilds`) | `GET systemfile` listings of `/var/nsinstall` and its `<release>-<build>` folders, `DELETE systemfile/<name>?args=filelocation:<folder>` | deletes `build-*.tgz` other than the target and the files in old build folders; the target, its folder and other files stay, empty folders stay. See [Disk space on /var](#disk-space-on-var) |
 | 4. backup | `systembackup ?action=create` (basic) | `-NoBackup` to skip |
@@ -35,6 +35,22 @@ failover.
 
 `-WhatIf` runs steps 1-2 only (it reports unsaved config without stopping; with `-RemoveOldBuilds` it lists the old
 builds it would delete).
+
+### Release line and downgrade
+
+The script installs only newer builds of the release line the node already runs (14.1 -> 14.1). NetScaler Console's
+image library lists every release next to each other, so a 15.1 build is easily picked by mistake when a 14.1 node is
+meant. Before anything is uploaded the script compares the running release and build with the build file name:
+
+| Target | Default | Override |
+|---|---|---|
+| newer build, same release (14.1-73.58 -> 14.1-73.66) | installed | - |
+| other release line (14.1 -> 15.1) | stops, nothing changed | `-AllowReleaseChange` (prints `[WARN]`) |
+| older build, same release (14.1-73.66 -> 14.1-73.58) | stops, nothing changed | `-AllowDowngrade` (prints `[WARN]`) |
+| lower release (14.1 -> 13.1) | stops, nothing changed | `-AllowReleaseChange -AllowDowngrade` |
+
+`-WhatIf` stops with the same message. A release change needs its own planning (release notes, feature changes,
+the HA peer on the same release); the switches only remove the safety stop.
 
 ### Disk space on /var
 

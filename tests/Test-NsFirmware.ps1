@@ -18,6 +18,7 @@
       12-13. -IgnoreCertCheckErrors, another management key after the reboot
       14-16. -RemoveOldBuilds: -WhatIf lists, full run deletes only old builds before the pre-check, nothing old
       17. config changed during the upload: stop with a hint, or save again (-SaveConfig)
+      18-20. release line guard: another release refused (-AllowReleaseChange), downgrade refused (-AllowDowngrade)
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -49,7 +50,7 @@ $server = Start-ThreadJob -ArgumentList $listener, $state -ScriptBlock {
                 else { $out.sessionid = 'test-session' }
             }
             '^logout$' { }
-            '^nsversion$' { $out.nsversion = @{ version = "NetScaler NS14.1: Build $($state.version).nc, Date: Nov  9 2026, 16:02:20   (64-bit)" } }
+            '^nsversion$' { $out.nsversion = @{ version = "NetScaler NS$($state.release): Build $($state.version).nc, Date: Nov  9 2026, 16:02:20   (64-bit)" } }
             '^hanode$' { $out.hanode = @($state.ha) }
             '^nsconfig$' {
                 if ($req.HttpMethod -eq 'POST' -and $query -match 'action=save') { $state.configChanged = $false; $code = 201 }
@@ -168,7 +169,7 @@ function Invoke-Update([hashtable]$Params) {
 }
 function Get-Writes { @($state.requests | Where-Object { $_ -match '^POST (install|reboot|systembackup|nsconfig)|^DELETE ' }) }
 function Reset-Fake([string]$Role = 'Secondary') {
-    $state.version = '73.46'; $state.ha[0].state = $Role; $state.loginFailures = 0; $state.precheckFail = $false
+    $state.version = '73.46'; $state.release = '14.1'; $state.ha[0].state = $Role; $state.loginFailures = 0; $state.precheckFail = $false
     $state.configChanged = $false; $state.precheckWarn = $false; $state.precheckJson = $null; $state.installUnsavedFail = $false
     $state.jobResetOnce = $false; $state.certDigestWarn = $false; $state.rebootLoginFailures = 2; $state.nsTop = @(); $state.nsDirs = @{}
     $state.uploaded = $null; $state.installY = $false; $state.requests.Clear()
@@ -360,6 +361,34 @@ try {
     Assert (-not $r.Error) "no error with -SaveConfig ($($r.Error))"
     Assert ($r.Out -match 'config changed during the upload' -and @($w | Where-Object { $_ -match 'action=save' }).Count -eq 1) 'warned and saved once'
     Assert ($w.IndexOf(@($w | Where-Object { $_ -match 'action=save' })[0]) -lt $w.IndexOf(@($w | Where-Object { $_ -match '"precheck":true' })[0])) 'saved before the pre-check'
+
+    Write-Host "`n== 18. another release line is refused" -ForegroundColor Cyan
+    Reset-Fake
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-15.1-12.34_nc_64.tgz'; NoBackup = $true }
+    Assert ($r.Error -match 'release change 14\.1 -> 15\.1' -and $r.Error -match '-AllowReleaseChange') "refused with a hint ($($r.Error))"
+    Assert ((Get-Writes).Count -eq 0) 'nothing sent'
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-15.1-12.34_nc_64.tgz'; WhatIf = $true }
+    Assert ($r.Error -match 'release change 14\.1 -> 15\.1') '-WhatIf shows the same refusal'
+
+    Write-Host "`n== 19. -AllowReleaseChange" -ForegroundColor Cyan
+    Reset-Fake
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-15.1-12.34_nc_64.tgz'; AllowReleaseChange = $true; PreCheckOnly = $true; NoBackup = $true }
+    Assert (-not $r.Error) "no error ($($r.Error))"
+    Assert ($r.Out -match '\[WARN\]\s+release change 14\.1 -> 15\.1 \(-AllowReleaseChange\)') 'warned'
+    Assert (@((Get-Writes) | Where-Object { $_ -match '"precheck":true' -and $_ -match 'build-15\.1-12\.34' }).Count -eq 1) 'pre-check of the 15.1 build sent'
+
+    Write-Host "`n== 20. downgrade" -ForegroundColor Cyan
+    Reset-Fake
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.40_nc_64.tgz'; NoBackup = $true }
+    Assert ($r.Error -match 'OLDER than the running build 14\.1-73\.46' -and $r.Error -match '-AllowDowngrade') "same release, older build refused ($($r.Error))"
+    Assert ((Get-Writes).Count -eq 0) 'nothing sent'
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.40_nc_64.tgz'; AllowDowngrade = $true; PreCheckOnly = $true; NoBackup = $true }
+    Assert (-not $r.Error -and $r.Out -match '\[WARN\]\s+downgrade 14\.1-73\.46 -> 14\.1-73\.40') "-AllowDowngrade: warned, goes on ($($r.Error))"
+    Reset-Fake
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-13.1-60.29_nc_64.tgz'; AllowReleaseChange = $true; NoBackup = $true }
+    Assert ($r.Error -match 'release change 14\.1 -> 13\.1 \(downgrade\)' -and $r.Error -match '-AllowDowngrade') "lower release needs -AllowDowngrade too ($($r.Error))"
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-13.1-60.29_nc_64.tgz'; AllowReleaseChange = $true; AllowDowngrade = $true; PreCheckOnly = $true; NoBackup = $true }
+    Assert (-not $r.Error -and $r.Out -match '\[WARN\]\s+release change 14\.1 -> 13\.1 \(downgrade\)') "both switches: warned, goes on ($($r.Error))"
 }
 finally {
     $listener.Stop()
