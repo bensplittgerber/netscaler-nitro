@@ -10,8 +10,14 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
   `ignorecertcheckerrors` with the pre-check and the install; the warning shows as `[IGNORED]`, any other warning
   still stops the run. Needed on an HA secondary that warns for `ns-server-certificate` only. Validated live: 14.1-73.58 -> 14.1-73.66 on an HA pair with a LAS license (secondary with the switch, old
   primary 14/14 without it; license `ACTIVE` on both nodes afterwards).
+- `Update-NsFirmware.ps1 -RemoveOldBuilds`: deletes old builds from `/var/nsinstall` through NITRO
+  (`DELETE systemfile`) before the backup and the pre-check: `build-*.tgz` files other than the target and the files in
+  old `<release>-<build>` folders left by earlier upgrades. The target build, its folder and other files stay; empty
+  folders stay. With `-WhatIf` it lists what it would delete. Found in a lab upgrade: the pre-check failed with
+  "Insufficient disk space available on /var" while an earlier build still sat in `/var/nsinstall`.
 
 ### Fixed
+- `Update-NsFirmware.ps1` reads the config state again after the upload: a Console built-in agent marks the config changed on its own while a build uploads. With `-SaveConfig` it saves right before the pre-check, without it the script stops with a hint instead of failing in the pre-check. The scp line names the `-SshKey` instead of announcing a password prompt.
 - `Update-NsFirmware.ps1`: after the reboot, a node that answers with another management key than
   `-PinnedPublicKey` was reported as "not answering yet" until the timeout (30 minutes). The wait now stops after
   three such answers and names the key the node presents. Seen on an HA secondary: its first reboot after the HA

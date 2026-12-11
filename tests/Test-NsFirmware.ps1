@@ -14,6 +14,10 @@
       5. already on the target build: nothing to do
       6. -DeleteOldKernels: install with y, no separate reboot
       7. failed pre-check stops before the install
+      8-11. unsaved config, -SaveConfig, pre-check warning, -IgnoreUnsavedConfig
+      12-13. -IgnoreCertCheckErrors, another management key after the reboot
+      14-16. -RemoveOldBuilds: -WhatIf lists, full run deletes only old builds before the pre-check, nothing old
+      17. config changed during the upload: stop with a hint, or save again (-SaveConfig)
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -63,13 +67,27 @@ $server = Start-ThreadJob -ArgumentList $listener, $state -ScriptBlock {
                     } else {
                         $out.systemfile = @($files.Keys | ForEach-Object { @{ filename = $_; filelocation = '/var/tmp'; filemodifiedtime = $files[$_][0]; filesize = $files[$_][1].Length } })
                     }
+                } elseif ($query -match 'filelocation:/var/nsinstall/([^,&]+)') {
+                    # listing of a build folder (old upgrades leave <release>-<build>/ with the tgz in it)
+                    $out.systemfile = @($state.nsDirs[$Matches[1]] | Where-Object { $_ } | ForEach-Object { @{ filename = $_.name; filelocation = "/var/nsinstall/$($Matches[1])"; filesize = $_.size } })
                 } else {
                     # like the device: a GET with filename returns the content and fails for a build-sized file
                     # ("File too large"); a listing (filelocation only) returns name + size without content
                     $listing = @(@{ filename = 'adc.version'; filelocation = '/var/nsinstall'; filesize = 62 })
                     if ($state.uploaded) { $listing += @{ filename = $state.uploaded.name; filelocation = '/var/nsinstall'; filesize = $state.uploaded.size } }
+                    foreach ($t in @($state.nsTop)) { if ($t) { $listing += @{ filename = $t.name; filelocation = '/var/nsinstall'; filesize = $t.size } } }
+                    foreach ($d in @($state.nsDirs.Keys)) { $listing += @{ filename = $d; filelocation = '/var/nsinstall'; filesize = 512; filemode = @('DIRECTORY') } }
                     if ($query -match 'filename:') { $code = 599; $out = @{ errorcode = 1; message = 'File too large [Use other method to download the file]' } }
                     else { $out.systemfile = $listing }
+                }
+            }
+            '^systemfile/(.+)$' {
+                # DELETE systemfile/<name>?args=filelocation:<folder>
+                $name = [uri]::UnescapeDataString($Matches[1])
+                if ($query -match 'filelocation:/var/nsinstall/([^,&]+)') {
+                    $dir = $Matches[1]; $state.nsDirs[$dir] = @($state.nsDirs[$dir] | Where-Object { $_ -and $_.name -ne $name })
+                } else {
+                    $state.nsTop = @($state.nsTop | Where-Object { $_ -and $_.name -ne $name })
                 }
             }
             '^systembackup$' { $code = 201 }
@@ -148,11 +166,11 @@ function Invoke-Update([hashtable]$Params) {
     try { & $update @common @Params 6>&1 | ForEach-Object { $buf.Add("$_") } } catch { $err = $_.Exception.Message }
     [pscustomobject]@{ Out = $buf -join "`n"; Error = $err }
 }
-function Get-Writes { @($state.requests | Where-Object { $_ -match '^POST (install|reboot|systembackup|nsconfig)' }) }
+function Get-Writes { @($state.requests | Where-Object { $_ -match '^POST (install|reboot|systembackup|nsconfig)|^DELETE ' }) }
 function Reset-Fake([string]$Role = 'Secondary') {
     $state.version = '73.46'; $state.ha[0].state = $Role; $state.loginFailures = 0; $state.precheckFail = $false
     $state.configChanged = $false; $state.precheckWarn = $false; $state.precheckJson = $null; $state.installUnsavedFail = $false
-    $state.jobResetOnce = $false; $state.certDigestWarn = $false; $state.rebootLoginFailures = 2
+    $state.jobResetOnce = $false; $state.certDigestWarn = $false; $state.rebootLoginFailures = 2; $state.nsTop = @(); $state.nsDirs = @{}
     $state.uploaded = $null; $state.installY = $false; $state.requests.Clear()
 }
 
@@ -286,7 +304,62 @@ try {
     Assert (@($r.Out -split "`n" | Where-Object { $_ -match 'answers with another key' }).Count -eq 2) 'two notices, stopped at the third answer'
     Reset-Fake; $global:FakeLivePin = $pinOld
     $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.58_nc_64.tgz'; NoBackup = $true; PinnedPublicKey = $pinOld }
-    Assert (-not $r.Error -and $r.Out -match 'not answering yet' -and $r.Out -match '\[OK\]\s+NS14\.1: Build 73\.58') "same key: waits as before, upgraded ($($r.Error))"
+    Assert (-not $r.Error -and $r.Out -match 'not answering yet' -and $r.Out -match '\[OK\]\s+NS14\.1: Build 73\.58') "same key: waits as before, upgraded ($($r.Error))"; $state.nsTop = @(); $state.nsDirs = @{}
+
+    Write-Host "`n== 14. -RemoveOldBuilds -WhatIf" -ForegroundColor Cyan
+    function Set-OldBuilds {
+        # like a lab node before an upgrade: an old build folder, a loose old tgz, the target's own folder
+        $state.nsTop  = @(@{ name = 'build-14.1-73.40_nc_64.tgz'; size = 1200MB })
+        $state.nsDirs = @{
+            '14.1-73.46' = @(@{ name = 'build-14.1-73.46_nc_64.tgz'; size = 1150MB }, @{ name = 'ns-14.1-73.46.gz'; size = 300MB })
+            '14.1-73.58' = @(@{ name = 'build-14.1-73.58_nc_64.tgz'; size = 200 })
+        }
+    }
+    Reset-Fake; Set-OldBuilds
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.58_nc_64.tgz'; RemoveOldBuilds = $true; WhatIf = $true }
+    Assert (-not $r.Error) "no error ($($r.Error))"
+    Assert ((Get-Writes).Count -eq 0) 'nothing deleted'
+    Assert (([regex]::Matches($r.Out, 'would delete')).Count -eq 3 -and $r.Out -match 'would delete /var/nsinstall/14\.1-73\.46/ns-14\.1-73\.46\.gz') 'lists the 3 old files'
+    Assert ($r.Out -notmatch 'would delete .*73\.58' -and $r.Out -notmatch 'would delete .*adc\.version') 'target folder and other files not listed'
+
+    Write-Host "`n== 15. -RemoveOldBuilds full run" -ForegroundColor Cyan
+    Reset-Fake; Set-OldBuilds
+    $r = Invoke-Update @{ BuildFile = $build; Sha256 = $sha; ScpCommand = $stubWrapper; RemoveOldBuilds = $true }
+    $w = @(Get-Writes)
+    $del = @($w | Where-Object { $_ -match '^DELETE ' })
+    Assert (-not $r.Error) "no error ($($r.Error))"
+    Assert ($del.Count -eq 3) "3 files deleted ($($del.Count))"
+    Assert (@($del | Where-Object { $_ -match 'systemfile/build-14\.1-73\.40_nc_64\.tgz\?args=filelocation:/var/nsinstall ' }).Count -eq 1) 'loose old tgz deleted from /var/nsinstall'
+    Assert (@($del | Where-Object { $_ -match 'filelocation:/var/nsinstall/14\.1-73\.46' }).Count -eq 2) 'both files of the old folder deleted'
+    Assert (-not ($del -match '73\.58|adc\.version')) 'target build, its folder and other files kept'
+    Assert ($w.IndexOf($del[-1]) -lt $w.IndexOf(@($w | Where-Object { $_ -match '"precheck":true' })[0])) 'deleted before the pre-check'
+    Assert ($r.Out -match '2650 MB freed' -and $r.Out -match '\[OK\]\s+NS14\.1: Build 73\.58') 'freed space reported, upgraded'
+
+    Write-Host "`n== 16. -RemoveOldBuilds, nothing old" -ForegroundColor Cyan
+    Reset-Fake
+    $r = Invoke-Update @{ BuildUrl = 'https://files.example.org/build-14.1-73.58_nc_64.tgz'; RemoveOldBuilds = $true; PreCheckOnly = $true; NoBackup = $true }
+    Assert (-not $r.Error -and $r.Out -match 'none found' -and -not ((Get-Writes) -match '^DELETE')) 'none found, nothing deleted'
+
+    Write-Host "`n== 17. config changes during the upload (Console agent)" -ForegroundColor Cyan
+    $dirtyWrapper = Join-Path $work 'scp-dirty.ps1'
+    @"
+& '$scpStub' @args
+`$state = `$global:FakeState
+`$state.uploaded = `$global:FakeUpload
+`$state.configChanged = `$true
+"@ | Set-Content $dirtyWrapper
+    Reset-Fake; $global:FakeState = $state
+    $r = Invoke-Update @{ BuildFile = $build; Sha256 = $sha; ScpCommand = $dirtyWrapper; SshKey = 'C:\keys\id_test' }
+    $w = @(Get-Writes)
+    Assert ($r.Error -match 'changed since the start' -and $r.Error -match '-SaveConfig') "stops after the upload with a hint ($($r.Error))"
+    Assert (-not ($w -match '"precheck":true|systembackup')) 'no backup, no pre-check'
+    Assert ($r.Out -match '\(key id_test\)' -and $r.Out -notmatch 'password prompt comes from scp') 'scp line names the key, no password hint'
+    Reset-Fake; $global:FakeState = $state
+    $r = Invoke-Update @{ BuildFile = $build; Sha256 = $sha; ScpCommand = $dirtyWrapper; SaveConfig = $true }
+    $w = @(Get-Writes)
+    Assert (-not $r.Error) "no error with -SaveConfig ($($r.Error))"
+    Assert ($r.Out -match 'config changed during the upload' -and @($w | Where-Object { $_ -match 'action=save' }).Count -eq 1) 'warned and saved once'
+    Assert ($w.IndexOf(@($w | Where-Object { $_ -match 'action=save' })[0]) -lt $w.IndexOf(@($w | Where-Object { $_ -match '"precheck":true' })[0])) 'saved before the pre-check'
 }
 finally {
     $listener.Stop()

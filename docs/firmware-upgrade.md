@@ -26,13 +26,31 @@ failover.
 | 1. checksum | `Get-FileHash` | compared with `-Sha256` when given |
 | 2. node check | `GET nsversion`, `GET hanode`, `GET nsconfig` | already on the target build: stops, nothing to do. HA **primary**: stops (`-Force` to override). **Unsaved config** (`configchanged`): stops before the upload (`-SaveConfig` saves it before the backup) |
 | 3. build onto the node | `-BuildFile`: `scp` to `/var/nsinstall/<file>`, size checked with `GET systemfile?args=filelocation:/var/nsinstall` (listing); `-BuildUrl`: the NetScaler downloads it | NITRO itself cannot upload a 1+ GB build (`systemfile` takes base64 inside JSON). A `GET systemfile` with a file name returns the content and fails with "File too large" for a build, so the script reads the folder listing |
+| 3b. old builds (`-RemoveOldBuilds`) | `GET systemfile` listings of `/var/nsinstall` and its `<release>-<build>` folders, `DELETE systemfile/<name>?args=filelocation:<folder>` | deletes `build-*.tgz` other than the target and the files in old build folders; the target, its folder and other files stay, empty folders stay. See [Disk space on /var](#disk-space-on-var) |
 | 4. backup | `systembackup ?action=create` (basic) | `-NoBackup` to skip |
 | 5. pre-check | `POST install` with `precheck: true`, then the result file `/var/tmp/install_pre_check.<job>.json` | 14 checks: disk space, saved + synced config, licenses, certKey digests, platform, ... ~30 s. NITRO answers 201 **even with warnings**, so the script reads the result file (newest by time: job ids start over after a reboot) and stops on any warning or failure; `-PreCheckOnly` stops here |
 | 6. install | `POST install` with `Async: true` -> job id; `GET nsjob/<id>` until `Success` | ~90 s on a VPX; ends with errorcode 5221 "...will not take effect until the system is rebooted" |
 | 7. reboot | `POST reboot` `{ warm: false }` | `-NoReboot` to reboot later yourself |
 | 8. verify | login again until NITRO answers on the new build | prints the HA state. With `-PinnedPublicKey`: a node that comes back with **another** management key stops the wait with that key in the message (see [HA pair](#ha-pair)) |
 
-`-WhatIf` runs steps 1-2 only (it reports unsaved config without stopping).
+`-WhatIf` runs steps 1-2 only (it reports unsaved config without stopping; with `-RemoveOldBuilds` it lists the old
+builds it would delete).
+
+### Disk space on /var
+
+The pre-check fails with `Disk Space Availability Check: Insufficient disk space available on /var` when earlier
+builds still sit in `/var/nsinstall` (an upgrade leaves its build, often in a `<release>-<build>` folder). The JSON
+result names no threshold. Seen on a lab VPX with 6.7 GB free on a 14 GB `/var` and two builds of 1.2 GB each in
+`/var/nsinstall`.
+
+`-RemoveOldBuilds` deletes the old ones through NITRO before the backup and the pre-check. Check the list first:
+
+```powershell
+./scripts/Update-NsFirmware.ps1 -NsIp https://192.0.2.11 -BuildFile ~/Downloads/build-14.1-73.66_nc_64.tgz -RemoveOldBuilds -WhatIf
+```
+
+A rollback does not need the old build file: the installer keeps the old kernel on `/flash` (see below). Other
+large folders (`/var/nslog`, the firmware blobs in `/var/tmp`) are not touched.
 
 ### Unsaved configuration
 
