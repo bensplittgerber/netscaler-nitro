@@ -2,7 +2,10 @@
 
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based on [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.6.1] - 2026-12-12
+
+Safety release for firmware upgrades: no accidental release change or downgrade. Validated live on a 14.1-73.66 HA
+pair (downgrade with the switch let through with a warning, without it stopped before anything was sent).
 
 ### Added
 - `Update-NsFirmware.ps1` release line guard: a build of another release line than the running one (e.g. 14.1 ->
