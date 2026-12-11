@@ -2,7 +2,11 @@
 
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based on [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-11
+
+Firmware upgrade hardening. Validated live: 14.1-73.58 -> 14.1-73.66 on HA pairs with a LAS license, including Online
+LAS through the NetScaler Console built-in agent (secondary first, failover, then the other node; license kept on all
+nodes, HA sync back to SUCCESS).
 
 ### Added
 - `Update-NsFirmware.ps1 -IgnoreCertCheckErrors`: goes on although the pre-check warns
@@ -17,7 +21,10 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
   "Insufficient disk space available on /var" while an earlier build still sat in `/var/nsinstall`.
 
 ### Fixed
-- `Update-NsFirmware.ps1` reads the config state again after the upload: a Console built-in agent marks the config changed on its own while a build uploads. With `-SaveConfig` it saves right before the pre-check, without it the script stops with a hint instead of failing in the pre-check. The scp line names the `-SshKey` instead of announcing a password prompt.
+- `Update-NsFirmware.ps1` reads the config state again after the upload: a NetScaler Console built-in agent marks the
+  config changed on its own while a build uploads. With `-SaveConfig` it saves right before the pre-check, without it
+  the script stops with a hint instead of failing in the pre-check. The scp line names the `-SshKey` instead of
+  announcing a password prompt, and the HA hint after the reboot no longer claims that the builds differ.
 - `Update-NsFirmware.ps1`: after the reboot, a node that answers with another management key than
   `-PinnedPublicKey` was reported as "not answering yet" until the timeout (30 minutes). The wait now stops after
   three such answers and names the key the node presents. Seen on an HA secondary: its first reboot after the HA
