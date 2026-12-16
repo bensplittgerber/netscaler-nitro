@@ -56,7 +56,6 @@ nodes, HA sync back to SUCCESS).
 ### Changed
 - [docs/firmware-upgrade.md](docs/firmware-upgrade.md): new section "Certificate digest check" (what the check
   compares, how to list the certKeys, what to do), HA notes on the secondary's management certificate and on LAS.
->>>>>>> origin/main
 
 ## [1.5.1] - 2026-12-09
 
