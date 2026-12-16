@@ -13,6 +13,51 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
   14.1 HA pairs. The image library call is the one the Console GUI uses, not part of the published NITRO reference.
   Offline test `tests/Test-NsConsoleFirmware.ps1`. See [docs/firmware-upgrade.md](docs/firmware-upgrade.md).
 
+## [1.6.1] - 2026-12-12
+
+Safety release for firmware upgrades: no accidental release change or downgrade. Validated live on a 14.1-73.66 HA
+pair (downgrade with the switch let through with a warning, without it stopped before anything was sent).
+
+### Added
+- `Update-NsFirmware.ps1` release line guard: a build of another release line than the running one (e.g. 14.1 ->
+  15.1) is refused before anything is uploaded unless `-AllowReleaseChange` is given; an older build (downgrade) is
+  refused unless `-AllowDowngrade`. A lower release needs both. With a switch the script prints `[WARN]` and goes on;
+  `-WhatIf` shows the same stop. NetScaler Console's image library lists all releases side by side, which makes a
+  wrong pick easy.
+
+## [1.6.0] - 2026-12-11
+
+Firmware upgrade hardening. Validated live: 14.1-73.58 -> 14.1-73.66 on HA pairs with a LAS license, including Online
+LAS through the NetScaler Console built-in agent (secondary first, failover, then the other node; license kept on all
+nodes, HA sync back to SUCCESS).
+
+### Added
+- `Update-NsFirmware.ps1 -IgnoreCertCheckErrors`: goes on although the pre-check warns
+  `certificate_digest_verification` (the digest stored with a certKey does not match its files). Sends NITRO
+  `ignorecertcheckerrors` with the pre-check and the install; the warning shows as `[IGNORED]`, any other warning
+  still stops the run. Needed on an HA secondary that warns for `ns-server-certificate` only. Validated live: 14.1-73.58 -> 14.1-73.66 on an HA pair with a LAS license (secondary with the switch, old
+  primary 14/14 without it; license `ACTIVE` on both nodes afterwards).
+- `Update-NsFirmware.ps1 -RemoveOldBuilds`: deletes old builds from `/var/nsinstall` through NITRO
+  (`DELETE systemfile`) before the backup and the pre-check: `build-*.tgz` files other than the target and the files in
+  old `<release>-<build>` folders left by earlier upgrades. The target build, its folder and other files stay; empty
+  folders stay. With `-WhatIf` it lists what it would delete. Found in a lab upgrade: the pre-check failed with
+  "Insufficient disk space available on /var" while an earlier build still sat in `/var/nsinstall`.
+
+### Fixed
+- `Update-NsFirmware.ps1` reads the config state again after the upload: a NetScaler Console built-in agent marks the
+  config changed on its own while a build uploads. With `-SaveConfig` it saves right before the pre-check, without it
+  the script stops with a hint instead of failing in the pre-check. The scp line names the `-SshKey` instead of
+  announcing a password prompt, and the HA hint after the reboot no longer claims that the builds differ.
+- `Update-NsFirmware.ps1`: after the reboot, a node that answers with another management key than
+  `-PinnedPublicKey` was reported as "not answering yet" until the timeout (30 minutes). The wait now stops after
+  three such answers and names the key the node presents. Seen on an HA secondary: its first reboot after the HA
+  join loads the primary's certificate.
+
+### Changed
+- [docs/firmware-upgrade.md](docs/firmware-upgrade.md): new section "Certificate digest check" (what the check
+  compares, how to list the certKeys, what to do), HA notes on the secondary's management certificate and on LAS.
+>>>>>>> origin/main
+
 ## [1.5.1] - 2026-12-09
 
 Linux runner and re-run fixes. Validated live from a Linux runner (Ubuntu 26.04, PowerShell 7.7): an orchestrated

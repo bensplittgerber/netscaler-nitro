@@ -24,15 +24,49 @@ failover.
 | Step | How | Notes |
 |---|---|---|
 | 1. checksum | `Get-FileHash` | compared with `-Sha256` when given |
-| 2. node check | `GET nsversion`, `GET hanode`, `GET nsconfig` | already on the target build: stops, nothing to do. HA **primary**: stops (`-Force` to override). **Unsaved config** (`configchanged`): stops before the upload (`-SaveConfig` saves it before the backup) |
+| 2. node check | `GET nsversion`, `GET hanode`, `GET nsconfig` | already on the target build: stops, nothing to do. **Another release line** or an **older build**: stops (see [Release line and downgrade](#release-line-and-downgrade)). HA **primary**: stops (`-Force` to override). **Unsaved config** (`configchanged`): stops before the upload (`-SaveConfig` saves it before the backup) |
 | 3. build onto the node | `-BuildFile`: `scp` to `/var/nsinstall/<file>`, size checked with `GET systemfile?args=filelocation:/var/nsinstall` (listing); `-BuildUrl`: the NetScaler downloads it | NITRO itself cannot upload a 1+ GB build (`systemfile` takes base64 inside JSON). A `GET systemfile` with a file name returns the content and fails with "File too large" for a build, so the script reads the folder listing |
+| 3b. old builds (`-RemoveOldBuilds`) | `GET systemfile` listings of `/var/nsinstall` and its `<release>-<build>` folders, `DELETE systemfile/<name>?args=filelocation:<folder>` | deletes `build-*.tgz` other than the target and the files in old build folders; the target, its folder and other files stay, empty folders stay. See [Disk space on /var](#disk-space-on-var) |
 | 4. backup | `systembackup ?action=create` (basic) | `-NoBackup` to skip |
-| 5. pre-check | `POST install` with `precheck: true`, then the result file `/var/tmp/install_pre_check.<job>.json` | 14 checks: disk space, saved + synced config, licenses, platform, ... ~30 s. NITRO answers 201 **even with warnings**, so the script reads the result file (newest by time: job ids start over after a reboot) and stops on any warning or failure; `-PreCheckOnly` stops here |
+| 5. pre-check | `POST install` with `precheck: true`, then the result file `/var/tmp/install_pre_check.<job>.json` | 14 checks: disk space, saved + synced config, licenses, certKey digests, platform, ... ~30 s. NITRO answers 201 **even with warnings**, so the script reads the result file (newest by time: job ids start over after a reboot) and stops on any warning or failure; `-PreCheckOnly` stops here |
 | 6. install | `POST install` with `Async: true` -> job id; `GET nsjob/<id>` until `Success` | ~90 s on a VPX; ends with errorcode 5221 "...will not take effect until the system is rebooted" |
 | 7. reboot | `POST reboot` `{ warm: false }` | `-NoReboot` to reboot later yourself |
-| 8. verify | login again until NITRO answers on the new build | prints the HA state |
+| 8. verify | login again until NITRO answers on the new build | prints the HA state. With `-PinnedPublicKey`: a node that comes back with **another** management key stops the wait with that key in the message (see [HA pair](#ha-pair)) |
 
-`-WhatIf` runs steps 1-2 only (it reports unsaved config without stopping).
+`-WhatIf` runs steps 1-2 only (it reports unsaved config without stopping; with `-RemoveOldBuilds` it lists the old
+builds it would delete).
+
+### Release line and downgrade
+
+The script installs only newer builds of the release line the node already runs (14.1 -> 14.1). NetScaler Console's
+image library lists every release next to each other, so a 15.1 build is easily picked by mistake when a 14.1 node is
+meant. Before anything is uploaded the script compares the running release and build with the build file name:
+
+| Target | Default | Override |
+|---|---|---|
+| newer build, same release (14.1-73.58 -> 14.1-73.66) | installed | - |
+| other release line (14.1 -> 15.1) | stops, nothing changed | `-AllowReleaseChange` (prints `[WARN]`) |
+| older build, same release (14.1-73.66 -> 14.1-73.58) | stops, nothing changed | `-AllowDowngrade` (prints `[WARN]`) |
+| lower release (14.1 -> 13.1) | stops, nothing changed | `-AllowReleaseChange -AllowDowngrade` |
+
+`-WhatIf` stops with the same message. A release change needs its own planning (release notes, feature changes,
+the HA peer on the same release); the switches only remove the safety stop.
+
+### Disk space on /var
+
+The pre-check fails with `Disk Space Availability Check: Insufficient disk space available on /var` when earlier
+builds still sit in `/var/nsinstall` (an upgrade leaves its build, often in a `<release>-<build>` folder). The JSON
+result names no threshold. Seen on a lab VPX with 6.7 GB free on a 14 GB `/var` and two builds of 1.2 GB each in
+`/var/nsinstall`.
+
+`-RemoveOldBuilds` deletes the old ones through NITRO before the backup and the pre-check. Check the list first:
+
+```powershell
+./scripts/Update-NsFirmware.ps1 -NsIp https://192.0.2.11 -BuildFile ~/Downloads/build-14.1-73.66_nc_64.tgz -RemoveOldBuilds -WhatIf
+```
+
+A rollback does not need the old build file: the installer keeps the old kernel on `/flash` (see below). Other
+large folders (`/var/nslog`, the firmware blobs in `/var/tmp`) are not touched.
 
 ### Unsaved configuration
 
@@ -49,6 +83,35 @@ checks `nsconfig.configchanged` first. Three ways on:
 | `-IgnoreUnsavedConfig` | sends NITRO `ignoreUnsavedConfig: true` with the pre-check and the install (the override the pre-check names for `config_unsaved`); the warning shows as `[IGNORED]` | the "unsaved" flag is a known false alarm (`diff ns config` empty). Unsaved changes are **lost** at the reboot: the node boots from the saved `ns.conf` |
 
 `-SaveConfig` and `-IgnoreUnsavedConfig` exclude each other.
+
+### Certificate digest check
+
+From 14.1 the configuration stores a digest with every certKey (`add ssl certKey ... -CertKeyDigest <md5>`: MD5 over
+the certificate file plus the key file). The installer of the target build recomputes it from the files on the node.
+A different digest or a missing file gives the pre-check warning `certificate_digest_verification` ("SSL Certificate
+File Integrity Check: Certificate digest verification failed"). The pre-check only **warns**; the installer in API
+mode then aborts unless it is told to go on. The script stops at the warning.
+
+Which certKey it is (read-only; run on the node, the build is already in `/var/nsinstall` after the pre-check):
+
+```
+shell "cd /var/tmp && tar -xzf /var/nsinstall/build-<release>-<build>_nc_64.tgz certificate_check.py && /var/python/bin/python certificate_check.py /nsconfig/ns.conf; cat certkey_digestcheck_details.txt"
+```
+
+The list shows each certKey with its files, the digest from the config and the MD5 of the files (`MATCH` /
+`MISMATCH`, no key material).
+
+| Result | What to do |
+|---|---|
+| a certKey you deployed: `MISMATCH` or file missing | the files on this node are not the ones the certKey was added with. On an HA secondary: `sync ha files ssl` on the primary, then run again. Otherwise upload the right files / `update ssl certKey` |
+| only `ns-server-certificate`, on an HA **secondary** | `-IgnoreCertCheckErrors` (below) |
+
+`-IgnoreCertCheckErrors` sends NITRO `ignorecertcheckerrors: true` with the pre-check and the install (CLI: `install
+<url> -ignorecertcheckerrors`). The warning shows as `[IGNORED]`; any other warning still stops the run.
+
+Seen on a 14.1-73.58 HA pair upgraded to 14.1-73.66: the secondary warned for `ns-server-certificate` only, the
+primary passed 14/14. After the upgrade reboot the secondary presented the **primary's** management certificate - see
+[HA pair](#ha-pair).
 
 ### Old kernel: kept by default
 
@@ -81,6 +144,16 @@ force ha failover -force          # CLI on the primary
 - The old primary may report unsaved config right after the failover although nothing changed; `save ns config`
   on it (or `-SaveConfig`) and run the script again.
 - Fail back afterwards only if something depends on which node is primary.
+- **Management certificate of the secondary.** Seen on 14.1-73.58 / 73.66: a secondary that had not rebooted since
+  the HA join still presented its own `ns-server` certificate; after its first reboot (this upgrade) it presented
+  the primary's (the HA file sync covers `/nsconfig/ssl`, a node loads the files at boot). Two effects:
+  the pre-check can warn `certificate_digest_verification` for `ns-server-certificate`
+  ([Certificate digest check](#certificate-digest-check)), and a `-PinnedPublicKey` for the secondary's old key no
+  longer matches after the reboot. The script then stops the wait and prints the key the node presents. If it is the
+  primary's pin, run the script again with that pin: it reports `already on <build> - nothing to do`. From then on
+  one pin fits both nodes.
+- A LAS license (Fixed Bandwidth, offline activation) stays `ACTIVE` through the upgrade
+  (`Invoke-NsLasLicense.ps1` before the failover: check the upgraded secondary first).
 
 ## Is a newer build available? (NetScaler Console service)
 
