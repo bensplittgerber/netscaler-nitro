@@ -2,7 +2,11 @@
 
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based on [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.7.0] - 2026-12-16
+
+Firmware check through NetScaler Console service: is a newer build available for the managed NetScalers? Read-only.
+Validated live against a Console service tenant with two 14.1 HA pairs (all nodes on the newest build; the update
+case is covered by the offline test).
 
 ### Added
 - `Get-NsConsoleFirmware.ps1`: read-only firmware check through NetScaler Console service (Citrix Cloud). Logs in
