@@ -2,6 +2,17 @@
 
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based on [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `Get-NsConsoleFirmware.ps1`: read-only firmware check through NetScaler Console service (Citrix Cloud). Logs in
+  with a service principal (ID + secret, Console role ReadOnly), lists the managed instances with their build and
+  the newest build of the same release and flavor (`-Flavor Standard|Fips|Linux`) from the Console image library:
+  `[OK]`, `[UPDATE]` with the image name an upgrade job takes, or `[UNKNOWN]`. `-Instance` filters, `-PassThru`
+  returns objects. It changes nothing and starts no upgrade. Validated live against a Console service tenant with two
+  14.1 HA pairs. The image library call is the one the Console GUI uses, not part of the published NITRO reference.
+  Offline test `tests/Test-NsConsoleFirmware.ps1`. See [docs/firmware-upgrade.md](docs/firmware-upgrade.md).
+
 ## [1.6.1] - 2026-12-12
 
 Safety release for firmware upgrades: no accidental release change or downgrade. Validated live on a 14.1-73.66 HA
